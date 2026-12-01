@@ -78,6 +78,8 @@ let saved = JSON.parse(localStorage.getItem('lpai_saved') || '[]');
 $('radius').addEventListener('input',()=> $('radiusValue').textContent=$('radius').value);
 
 const pythonCode = `
+import json
+
 def classify(tags):
     if tags.get("tourism") in ("museum","attraction"):
         return "Museum / Besucherort"
