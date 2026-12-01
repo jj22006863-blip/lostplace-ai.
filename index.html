@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LostPlace AI">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<title>LostPlace AI</title>
+<style>
+:root{color-scheme:dark;--bg:#0d141b;--panel:#17232d;--line:#293946;--text:#edf4f7;--muted:#9aadb8;--accent:#59c3a5;--warn:#e5b85c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,sans-serif}
+header{padding:calc(14px + env(safe-area-inset-top)) 16px 14px;background:#111c25;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1000}
+h1{font-size:21px;margin:0}header p{margin:4px 0 0;color:var(--muted);font-size:12px}
+main{max-width:1100px;margin:auto;padding:14px;display:grid;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px}
+h2{font-size:16px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+label{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}
+input,select,button{width:100%;border-radius:10px;border:1px solid var(--line);padding:11px;background:#0e1921;color:var(--text);font:inherit}
+button{background:var(--accent);border:0;color:#09221b;font-weight:700;cursor:pointer}
+button.secondary{background:#263743;color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.55}
+#map{height:48vh;min-height:320px;border-radius:12px;overflow:hidden}
+.status{color:var(--muted);font-size:13px;margin-top:8px;line-height:1.45}
+.results{display:grid;gap:8px}
+.place{padding:11px;border:1px solid var(--line);border-radius:10px;background:#111c25}
+.place strong{display:block;margin-bottom:4px}
+.place small{color:var(--muted);line-height:1.45}
+.place a{color:#8edcc7}
+.pill{display:inline-block;border-radius:20px;padding:3px 8px;font-size:11px;background:#263743;margin:5px 4px 0 0}
+.notice{border-left:3px solid var(--warn);padding:9px 11px;background:#29251b;color:#f0dfb8;border-radius:6px;font-size:12px;line-height:1.5}
+footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 18px 24px}
+@media(min-width:800px){main{grid-template-columns:340px 1fr;align-items:start}#map{height:66vh}.map-panel{grid-column:2;grid-row:1 / span 2}.results-panel{grid-column:1}}
+</style>
+</head>
+<body>
+<header><h1>🧭 LostPlace AI</h1><p>Mobile Edition · öffentlich dokumentierte historische Orte</p></header>
+<main>
+<section class="panel">
+<h2>Suchgebiet</h2>
+<div class="grid">
+  <div><label for="lat">Breitengrad</label><input id="lat" type="number" step="0.0001" value="51.0260"></div>
+  <div><label for="lon">Längengrad</label><input id="lon" type="number" step="0.0001" value="7.5640"></div>
+</div>
+<div style="margin-top:9px"><label for="radius">Suchradius: <span id="radiusValue">30</span> km</label><input id="radius" type="range" min="1" max="100" value="30"></div>
+<div style="margin-top:9px"><label for="category">Kategorie</label>
+<select id="category">
+<option value="all">Alle Kategorien</option><option value="castle">Burgen & Ruinen</option><option value="industry">Industriegeschichte</option><option value="mine">Bergbaugeschichte</option><option value="rail">Eisenbahngeschichte</option><option value="museum">Museen & Besucherorte</option><option value="heritage">Denkmäler & Archäologie</option>
+</select></div>
+<div style="margin-top:11px"><button id="searchBtn">🔎 Öffentliche Orte suchen</button></div>
+<div class="status" id="status">Bereit. Lege Suchgebiet und Kategorie fest.</div>
+<div class="notice" style="margin-top:10px">Die App zeigt dokumentierte historische Orte. Sie sucht nicht nach versteckten Einstiegen, privaten Leerständen oder Sicherheitslücken. Ein Karteneintrag ist keine Erlaubnis zum Betreten.</div>
+</section>
+<section class="panel map-panel"><h2>Karte</h2><div id="map"></div></section>
+<section class="panel results-panel">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>Meine Fundstellen</h2><button class="secondary" id="exportBtn" style="width:auto;padding:8px 10px">Export</button></div>
+<div class="status" id="savedCount">Noch keine lokal gespeicherten Fundstellen.</div>
+<div id="results" class="results"></div>
+</section>
+</main>
+<footer>Recherchequelle: OpenStreetMap / Overpass API. Daten können unvollständig oder veraltet sein. Vor einem Besuch offizielle Zugangs- und Öffnungsinformationen prüfen.</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
+<script>
+const map = L.map('map').setView([51.026,7.564],11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(map);
+const markers = L.featureGroup().addTo(map);
+const $ = id => document.getElementById(id);
+let pyodide = null;
+let found = [];
+let saved = JSON.parse(localStorage.getItem('lpai_saved') || '[]');
+
+$('radius').addEventListener('input',()=> $('radiusValue').textContent=$('radius').value);
+
+const pythonCode = `
+def classify(tags):
+    if tags.get("tourism") in ("museum","attraction"):
+        return "Museum / Besucherort"
+    if tags.get("historic") in ("castle","ruins"):
+        return "Burg / Ruine"
+    if tags.get("historic") == "mine" or tags.get("man_made") == "adit":
+        return "Bergbaugeschichte"
+    if tags.get("railway") == "railway_museum" or tags.get("historic") == "railway":
+        return "Eisenbahngeschichte"
+    if tags.get("historic") == "industrial" or "industrial" in tags:
+        return "Industriegeschichte"
+    if tags.get("historic") in ("monument","memorial","archaeological_site") or "heritage" in tags:
+        return "Denkmal / Archäologie"
+    return "Historischer Ort"
+
+def access_status(tags):
+    access = tags.get("access","").lower()
+    tourism = tags.get("tourism","").lower()
+    if access in ("no","private","customers","permit","restricted"):
+        return "Nicht öffentlich / eingeschränkt – nicht besuchen", False
+    if access in ("yes","permissive") or tourism in ("museum","attraction"):
+        return "Öffentlich markiert – vor Besuch prüfen", True
+    return "Zugang ungeprüft – nicht als Besuchsziel einplanen", False
+`;
+
+async function ensurePython(){
+  if(!pyodide){
+    $('status').textContent='Python-Analyse wird geladen …';
+    pyodide=await loadPyodide();
+    pyodide.runPython(pythonCode);
+  }
+}
+function queryFor(lat,lon,r,cat){
+  const rules={
+    all:['["historic"~"^(castle|ruins|industrial|mine|railway|monument|memorial|archaeological_site)$"]','["tourism"~"^(museum|attraction)$"]','["man_made"="adit"]','["railway"="railway_museum"]','["heritage"]'],
+    castle:['["historic"~"^(castle|ruins)$"]'],
+    industry:['["historic"="industrial"]','["industrial"]'],
+    mine:['["historic"="mine"]','["man_made"="adit"]'],
+    rail:['["historic"="railway"]','["railway"="railway_museum"]'],
+    museum:['["tourism"~"^(museum|attraction)$"]'],
+    heritage:['["historic"~"^(monument|memorial|archaeological_site)$"]','["heritage"]']
+  };
+  const clauses=[];
+  for(const selector of rules[cat]){
+    clauses.push(`node(around:${r*1000},${lat},${lon})${selector};`);
+    clauses.push(`way(around:${r*1000},${lat},${lon})${selector};`);
+    clauses.push(`relation(around:${r*1000},${lat},${lon})${selector};`);
+  }
+  return `[out:json][timeout:40];(${clauses.join('')});out center tags;`;
+}
+function coords(el){
+  if(el.lat!==undefined)return [el.lat,el.lon];
+  if(el.center)return [el.center.lat,el.center.lon];
+  return null;
+}
+function osmUrl(el){return `https://www.openstreetmap.org/${el.type}/${el.id}`;}
+function safeText(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+async function search(){
+  $('searchBtn').disabled=true;
+  try{
+    await ensurePython();
+    const lat=Number($('lat').value), lon=Number($('lon').value), radius=Number($('radius').value);
+    const cat=$('category').value;
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180) throw new Error('Bitte gültige Koordinaten eingeben.');
+    $('status').textContent='Kartendaten werden abgefragt …';
+    const q=queryFor(lat,lon,radius,cat);
+    const endpoints=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+    let data=null, lastErr=null;
+    for(const endpoint of endpoints){
+      try{
+        const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)});
+        if(!res.ok) throw new Error('Kartendienst antwortet mit '+res.status);
+        data=await res.json(); break;
+      }catch(e){lastErr=e;}
+    }
+    if(!data) throw lastErr || new Error('Kartendienst nicht erreichbar.');
+    found=[];
+    for(const el of data.elements||[]){
+      const c=coords(el); if(!c)continue;
+      const tags=el.tags||{};
+      const tagsJson=JSON.stringify(tags);
+      pyodide.globals.set('tags_json',tagsJson);
+      // Python-Klassifikation läuft lokal im Browser über Pyodide.
+      const category=pyodide.runPython(`classify(json.loads(tags_json))`).toString();
+      const access=pyodide.runPython(`access_status(json.loads(tags_json))`);
+      const accessText=access.get(0).toString();
+      const publicFlag=access.get(1).toJs();
+      access.destroy();
+      found.push({id:el.id,type:el.type,name:tags.name||'Unbenannter Karteneintrag',category,access:accessText,publicFlag,lat:c[0],lon:c[1],url:osmUrl(el)});
+    }
+    // Only locations explicitly mapped as public or visitor attractions are shown.
+    found=found.filter(p=>p.publicFlag);
+    renderFound();
+    $('status').textContent=`${found.length} öffentlich markierte Einträge gefunden. Bitte jeden Zugang separat verifizieren.`;
+    map.setView([lat,lon],Math.min(13,Math.max(8,Math.round(13-Math.log2(radius/10)))));
+  }catch(e){
+    $('status').textContent='Fehler: '+e.message+' Bitte Verbindung prüfen und später erneut versuchen.';
+  }finally{$('searchBtn').disabled=false;}
+}
+function renderFound(){
+  markers.clearLayers();
+  found.forEach(p=>{
+    const marker=L.marker([p.lat,p.lon]).bindPopup(`<b>${safeText(p.name)}</b><br>${safeText(p.category)}<br>${safeText(p.access)}<br><a href="${p.url}" target="_blank" rel="noopener">OpenStreetMap-Eintrag</a>`);
+    marker.addTo(markers);
+  });
+  if(found.length) map.fitBounds(markers.getBounds().pad(.15));
+  $('results').innerHTML=found.length?found.map((p,i)=>`<article class="place"><strong>${safeText(p.name)}</strong><small>${safeText(p.category)}<br>${safeText(p.access)}</small><div><span class="pill">OSM dokumentiert</span></div><div style="display:flex;gap:7px;margin-top:8px"><button class="secondary" onclick="savePlace(${i})">＋ Merken</button><button class="secondary" onclick="openOSM(${i})">Quelle</button></div></article>`).join(''):'<div class="status">Keine öffentlich markierten Einträge gefunden. Du kannst einen anderen Radius oder eine andere Kategorie probieren.</div>';
+}
+window.savePlace=(i)=>{
+  const p=found[i];
+  if(!saved.some(x=>x.type===p.type&&x.id===p.id)){saved.push(p);localStorage.setItem('lpai_saved',JSON.stringify(saved));renderSaved();}
+};
+window.openOSM=(i)=>window.open(found[i].url,'_blank','noopener');
+function renderSaved(){
+  $('savedCount').textContent=saved.length?`${saved.length} Fundstelle(n) lokal auf diesem Gerät gespeichert.`:'Noch keine lokal gespeicherten Fundstellen.';
+  const old=$('results');
+  // Saved list is rendered separately below the search results.
+  let panel=$('savedResults');
+  if(!panel){panel=document.createElement('div');panel.id='savedResults';panel.className='results';old.parentNode.appendChild(panel);}
+  panel.innerHTML=saved.map((p,i)=>`<article class="place"><strong>${safeText(p.name)}</strong><small>${safeText(p.category)}<br>${safeText(p.access)}</small><div style="display:flex;gap:7px;margin-top:8px"><button class="secondary" onclick="window.open('${p.url}','_blank','noopener')">Quelle</button><button class="secondary" onclick="removeSaved(${i})">Entfernen</button></div></article>`).join('');
+}
+window.removeSaved=(i)=>{saved.splice(i,1);localStorage.setItem('lpai_saved',JSON.stringify(saved));renderSaved();};
+$('searchBtn').addEventListener('click',search);
+$('exportBtn').addEventListener('click',()=>{
+  const blob=new Blob([JSON.stringify(saved,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='lostplace-ai-fundstellen.json';a.click();URL.revokeObjectURL(url);
+});
+renderSaved();
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
+</script>
+</body></html>
